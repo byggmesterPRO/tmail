@@ -102,12 +102,19 @@ def wait_exit(pid, fd, timeout=10.0):
 
 
 def write_config(path):
+    """Write Tmail's config and a separate Himalaya account config.
+
+    Himalaya 3 refuses a `[tmail]` table in the account file, so the
+    account-only file is pinned through `[tmail].himalaya_config`.
+    """
+    himalaya_path = os.path.join(os.path.dirname(path), "smoke-himalaya.toml")
+    with open(himalaya_path, "w") as f:
+        f.write('[accounts.probe]\nemail = "probe@tmail.local"\n')
+    quoted_himalaya = himalaya_path.replace("\\", "\\\\").replace('"', '\\"')
     with open(path, "w") as f:
         f.write(
-            "[accounts.probe]\n"
-            'email = "probe@tmail.local"\n'
-            "\n"
             "[tmail]\n"
+            f'himalaya_config = "{quoted_himalaya}"\n'
             'account = "probe"\n'
             "\n"
             "[tmail.composer]\n"
@@ -237,6 +244,15 @@ def step_opener_environment():
     print(f"   {program} found at {found} OK", flush=True)
 
 
+def saved_config_path(home):
+    """Where the wizard saves a fresh account under an isolated HOME."""
+    if sys.platform == "darwin":
+        return os.path.join(
+            home, "Library", "Application Support", "himalaya", "config.toml"
+        )
+    return os.path.join(home, ".config", "himalaya", "config.toml")
+
+
 def wizard_type(fd, text):
     """Type text into the wizard one key at a time."""
     for ch in text:
@@ -284,6 +300,7 @@ def step_wizard_manual(binpath, home):
         [binpath, "--configure"],
         {
             "HOME": home,
+            "XDG_CONFIG_HOME": os.path.join(home, ".config"),
             "TMAIL_FAKE_DISCOVERY": "1",
             "EDITOR": os.path.join(fake_dir(), "true-like"),
             "PATH": os.environ["PATH"],
@@ -296,7 +313,7 @@ def step_wizard_manual(binpath, home):
         assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, (
             f"exit status {status!r}:\n{strip_ansi(out)[-2000:]}"
         )
-        config = os.path.join(home, ".config/himalaya/config.toml")
+        config = saved_config_path(home)
         assert config in strip_ansi(out), (
             f"the saved path was not printed to stdout:\n{strip_ansi(out)[-2000:]}"
         )
@@ -325,6 +342,7 @@ def step_wizard_first_run(binpath, home):
         [binpath],
         {
             "HOME": home,
+            "XDG_CONFIG_HOME": os.path.join(home, ".config"),
             "TMAIL_FAKE_DISCOVERY": "1",
             "EDITOR": os.path.join(fake_dir(), "true-like"),
             "PATH": os.environ["PATH"],
@@ -347,7 +365,7 @@ def step_wizard_first_run(binpath, home):
             f"exit status {status!r}"
         )
         assert "\x1b[?1049l" in out, "terminal not restored after quit"
-        config = os.path.join(home, ".config/himalaya/config.toml")
+        config = saved_config_path(home)
         text = open(config).read()
         assert "[accounts.gmail]" in text, text
         mode = os.stat(config).st_mode & 0o777
