@@ -655,19 +655,31 @@ pub(crate) fn message_add_copy_argv(
     argv
 }
 
-/// `message send --json` with the raw RFC 5322 message piped on stdin
-/// (ADR 0001 findings table; fixtures/himalaya/send-outcomes.md: success
-/// prints the `{id, saved, sent, queued, errors}` receipt, failures are
-/// JSON error objects with exit 1/2/3 — including errors that may mean the
-/// message was already delivered, which Tmail classifies in the adapter).
+/// `message send [--save <mailbox>] --json` with the raw RFC 5322
+/// message piped on stdin (ADR 0001 findings table; fixtures/himalaya/
+/// send-outcomes.md: success prints the `{id, saved, sent, queued,
+/// errors}` receipt, failures are JSON error objects with exit 1/2/3 —
+/// including errors that may mean the message was already delivered,
+/// which Tmail classifies in the adapter).
 ///
 /// Envelope-wise this command derives everything from the message
 /// headers, so it is only safe for messages without Bcc (ticket kws6):
 /// the envelope then needs no blind recipient, and the transmitted bytes
-/// carry none.
-pub(crate) fn message_send_argv(configs: &[PathBuf], account: Option<&str>) -> Vec<String> {
+/// carry none. `save_to` names the resolved Sent mailbox explicitly:
+/// Himalaya 3 leaves `message.send.save-copy` unset by default (an
+/// actual send receipt reports `saved: false`), so relying on the
+/// account config silently loses the Sent copy.
+pub(crate) fn message_send_argv(
+    configs: &[PathBuf],
+    account: Option<&str>,
+    save_to: Option<&str>,
+) -> Vec<String> {
     let mut argv = global_flags(configs, account);
-    args!(argv, "message", "send", "--json");
+    args!(argv, "message", "send");
+    if let Some(mailbox) = save_to {
+        args!(argv, "--save", mailbox);
+    }
+    args!(argv, "--json");
     argv
 }
 
@@ -1261,7 +1273,11 @@ mod tests {
 
     #[test]
     fn message_send_argv_is_exact() {
-        let argv = message_send_argv(&[PathBuf::from("/tmp/cfg.toml")], Some("probe"));
+        let argv = message_send_argv(
+            &[PathBuf::from("/tmp/cfg.toml")],
+            Some("probe"),
+            Some("Sent"),
+        );
         assert_eq!(
             argv,
             vec![
@@ -1271,9 +1287,17 @@ mod tests {
                 "probe",
                 "message",
                 "send",
+                "--save",
+                "Sent",
                 "--json",
             ]
         );
+    }
+
+    #[test]
+    fn message_send_argv_without_a_sent_mailbox_omits_save() {
+        let argv = message_send_argv(&[], None, None);
+        assert_eq!(argv, vec!["message", "send", "--json"]);
     }
 
     #[test]

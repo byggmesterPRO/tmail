@@ -185,11 +185,15 @@ pub(crate) fn confirm_send(
             "send confirmed; the composer holds a different draft and stays"
         );
     }
+    // The cleanup is best-effort bookkeeping after delivery is already
+    // confirmed: running it in the background keeps the status-bar
+    // spinner from lingering (and looking like a stuck send) while the
+    // remote sweep walks the Drafts and Trash mailboxes.
     vec![
         state
             .session
             .operations
-            .start(OperationKind::Draft(DraftOperation::DeleteDraft {
+            .start_background(OperationKind::Draft(DraftOperation::DeleteDraft {
                 draft: sent_draft,
                 reason: DraftRemovalReason::Sent,
             })),

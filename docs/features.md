@@ -44,9 +44,11 @@ to compose without one.
 
 Reply, reply-all, and forward seed the composer with the original quoted
 (or forwarded) below your writing area. The source text is the message's
-`text/plain` part when it carries content; HTML-only mail is flattened to
-plain text through the same bounded converter the reader uses, so those
-messages quote their visible content instead of an empty placeholder.
+`text/plain` part when it carries real content; HTML-only mail — and mail
+whose `text/plain` part is only a boilerplate "open this in an HTML client"
+notice — is flattened to plain text through the same bounded converter the
+reader uses, so those messages quote their visible content instead of the
+placeholder.
 
 ## External editor
 

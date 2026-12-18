@@ -380,12 +380,14 @@ pub struct HimalayaCliBackend {
     /// `~` is expanded at use time. `None` falls back to `$HOME/Downloads`.
     downloads_dir: Option<PathBuf>,
     /// At most one stray-draft sweep runs at a time (ticket 8s0g): sweeps
-    /// are detached so cleanup never delays the save result, and their
-    /// token belongs to the already-finished save — rapid saves would
-    /// otherwise pile up unbounded detached sweeps. A skipped sweep is
-    /// harmless: every copy carries the same stable `Message-ID`, so the
-    /// next save's sweep removes whatever this one missed.
-    sweeps: Arc<tokio::sync::Semaphore>,
+    /// are detached so cleanup never delays the save result, and rapid
+    /// saves must not pile up unbounded detached sweeps. A save whose
+    /// sweep cannot start queues (coalesced by Message-ID) behind the
+    /// running one instead of being dropped: the running sweep may have
+    /// listed the drafts mailbox before this save's copy existed, so
+    /// skipping the follow-up would leave the intermediate copy behind.
+    /// The runner loops over queued requests until none remain.
+    sweep_queue: Arc<std::sync::Mutex<SweepQueue>>,
     /// The newest confirmed remote copy per draft, keyed by the bare
     /// `Message-ID` (ticket jmxd). The detached sweep's spawned `keep`
     /// is already stale the moment a newer save confirms — the finding:
@@ -421,7 +423,7 @@ impl HimalayaCliBackend {
             account_email: None,
             account_display_name: None,
             downloads_dir: None,
-            sweeps: Arc::new(tokio::sync::Semaphore::new(1)),
+            sweep_queue: Arc::new(std::sync::Mutex::new(SweepQueue::default())),
             sweep_keep: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
     }
@@ -987,7 +989,19 @@ impl MailBackend for HimalayaCliBackend {
         // (the child gets the payload move-in via a clone) for that append.
         let bcc_route = !message.bcc.is_empty();
         let argv = if !bcc_route {
-            command::message_send_argv(&self.config_paths, self.account.as_deref())
+            // Save the Sent copy explicitly: Himalaya 3's
+            // `message.send.save-copy` is unset on a typical account, and
+            // the send receipt reports `saved: false` — the message would
+            // leave no trace in Sent. Passing the resolved mailbox also
+            // honors the configured alias on localized folders (e.g.
+            // Russian Exchange "Отправленные"). When the account exposes
+            // no Sent mailbox, keep the default himalaya behavior.
+            let sent_mailbox = self.verified_role_target(MailboxRole::Sent, "sent").ok();
+            command::message_send_argv(
+                &self.config_paths,
+                self.account.as_deref(),
+                sent_mailbox.as_deref(),
+            )
         } else {
             // `serialize_outbound` just refused to run without an identity,
             // so the sender address exists by the time the envelope is
@@ -1347,28 +1361,61 @@ impl HimalayaCliBackend {
             return;
         };
         // One sweep at a time (ticket 8s0g): each sweep is detached and
-        // effectively uncancellable, so rapid saves must not pile them
-        // up unbounded. Skipping is safe — every copy carries the same
-        // stable Message-ID, and the [`Self::sweep_keep`] registry
-        // (ticket jmxd) carries the newest confirmed copy even for the
-        // skipped saves, so the running sweep never deletes a newer
-        // revision.
-        let Ok(permit) = self.sweeps.clone().try_acquire_owned() else {
-            tracing::debug!("a stray draft sweep is already running; skipping this one");
-            return;
+        // must not be cancelled by the save operation that spawned it.
+        // The next save of the same draft supersedes that operation and
+        // fires its cancellation token; inheriting the token used to kill
+        // the sweep mid-cleanup, leaving every revision behind as a
+        // duplicate draft. A fresh token keeps the detached cleanup alive;
+        // requests arriving while a sweep runs are queued (coalesced by
+        // bare Message-ID) and drained by the same runner.
+        let request = SweepRequest {
+            cli: self.cli(),
+            drafts_mailbox: drafts_mailbox.to_string(),
+            trash: self.mailbox_for_role(MailboxRole::Trash),
+            keep: keep.map(|id| id.0.clone()),
+            message_id: message_id.clone(),
         };
-        let cli = self.cli();
-        let drafts_mailbox = drafts_mailbox.to_string();
-        let trash = self.mailbox_for_role(MailboxRole::Trash);
-        let keep = keep.map(|id| id.0.clone());
-        let message_id = Some(message_id.clone());
+        let key = bare_message_id(message_id).to_string();
+        let mut queue = self.sweep_queue.lock().expect("sweep queue lock");
+        if queue.running {
+            tracing::debug!(
+                message_id = %key,
+                "a stray draft sweep is already running; queueing this one"
+            );
+            queue.pending.insert(key, request);
+            return;
+        }
+        queue.running = true;
+        drop(queue);
+        let queue = Arc::clone(&self.sweep_queue);
         let registry = Arc::clone(&self.sweep_keep);
-        let ctx = ctx.clone();
+        let operation = ctx.operation;
         tokio::spawn(async move {
-            run_stray_draft_sweep(cli, drafts_mailbox, trash, keep, message_id, registry, ctx)
+            let mut next = Some((key, request));
+            while let Some((_key, request)) = next {
+                run_stray_draft_sweep(
+                    request.cli,
+                    request.drafts_mailbox,
+                    request.trash,
+                    request.keep,
+                    Some(request.message_id),
+                    Arc::clone(&registry),
+                    RequestContext {
+                        operation,
+                        // Detached cleanup outlives the save operation
+                        // that spawned it: never inherit its token.
+                        cancellation: tokio_util::sync::CancellationToken::new(),
+                    },
+                )
                 .await;
-            // Hold the single-sweep permit until the sweep ends.
-            drop(permit);
+                let mut queue = queue.lock().expect("sweep queue lock");
+                next = queue.pending.keys().next().cloned().and_then(|next_key| {
+                    queue.pending.remove(&next_key).map(|req| (next_key, req))
+                });
+                if next.is_none() {
+                    queue.running = false;
+                }
+            }
         });
     }
 
@@ -2311,12 +2358,15 @@ async fn run_stray_draft_sweep(
     }
 }
 
-/// List a mailbox and return the ids of the envelopes that carry
-/// `message_id` (ADR 0002 §D.6: only the Message-ID survives maildir
-/// renames), paginating through the whole mailbox so a copy beyond the
-/// first page is still found (review.md finding 2). Best-effort: a failed
-/// listing yields the ids matched so far, with a warning logged — the
-/// sweep must never look clearer than it actually ran.
+/// Return the ids of the envelopes in `mailbox` carrying `message_id`
+/// (ADR 0002 §D.6: only the Message-ID survives maildir renames).
+/// Uses the backend's server-side Message-ID search (`mid:`) instead of
+/// paginating the whole mailbox: a large Trash (thousands of messages)
+/// made every two-phase purge list dozens of pages just to find one
+/// freshly moved copy. Results are still paginated if a server caps the
+/// page, and filtered again locally by exact bare id. Best-effort: a
+/// failed search yields the ids matched so far, with a warning logged —
+/// the sweep must never look clearer than it actually ran.
 async fn list_envelope_ids_with_message_id(
     cli: &Cli,
     mailbox: &str,
@@ -2324,16 +2374,21 @@ async fn list_envelope_ids_with_message_id(
     cancellation: &tokio_util::sync::CancellationToken,
 ) -> Vec<String> {
     let bare = bare_message_id(message_id);
+    let query = command::SearchQuery {
+        text: format!("mid:{bare}"),
+        sort: None,
+    };
     let mut matched: Vec<String> = Vec::new();
     let mut page_number = 1;
     loop {
         if cancellation.is_cancelled() {
             return matched;
         }
-        let argv = command::envelope_list_argv(
+        let argv = command::envelope_search_argv(
             &cli.configs,
             cli.account.as_deref(),
             mailbox,
+            &query,
             page_number,
             DRAFT_SWEEP_PAGE_SIZE,
         );
@@ -2341,7 +2396,7 @@ async fn list_envelope_ids_with_message_id(
             tracing::warn!(
                 mailbox,
                 message_id = %bare,
-                "stray-draft sweep listing failed"
+                "stray-draft sweep search failed"
             );
             return matched;
         };
@@ -2352,7 +2407,7 @@ async fn list_envelope_ids_with_message_id(
                     mailbox,
                     message_id = %bare,
                     %err,
-                    "stray-draft sweep listing failed"
+                    "stray-draft sweep search failed"
                 );
                 return matched;
             }
@@ -2365,8 +2420,8 @@ async fn list_envelope_ids_with_message_id(
                 .filter(|envelope| envelope.message_id.as_deref() == Some(bare.as_str()))
                 .map(|envelope| envelope.id),
         );
-        // A short page is the listing's end; a full one only means more
-        // may follow.
+        // A short page is the search's end; a full one only means more
+        // matches (rare for one Message-ID) may follow.
         if page < DRAFT_SWEEP_PAGE_SIZE || page_number >= DRAFT_SWEEP_MAX_PAGES {
             return matched;
         }
@@ -2394,10 +2449,32 @@ fn grouped_mailbox_ids(locators: &[MessageLocator]) -> Vec<(String, Vec<String>)
 
 /// Grouped CLI identity for the detached cleanup helpers, so the delete
 /// calls stay under clippy's argument budget and read as one unit.
+#[derive(Debug, Clone)]
 struct Cli {
     program: String,
     configs: Vec<PathBuf>,
     account: Option<String>,
+}
+
+/// One queued stray-draft reconciliation sweep (see
+/// [`HimalayaCliBackend::sweep_queue`]). Each request carries everything
+/// the detached runner needs; the newest request for a given Message-ID
+/// replaces an older queued one (the registry supplies the current keep).
+#[derive(Debug)]
+struct SweepRequest {
+    cli: Cli,
+    drafts_mailbox: String,
+    trash: Option<String>,
+    keep: Option<String>,
+    message_id: String,
+}
+
+/// The single-runner sweep queue: at most one detached sweep runs, and
+/// requests arriving meanwhile wait in `pending` keyed by bare Message-ID.
+#[derive(Debug, Default)]
+struct SweepQueue {
+    running: bool,
+    pending: HashMap<String, SweepRequest>,
 }
 
 /// The two-phase delete for one copy: delete in `mailbox`, then locate the
@@ -3410,9 +3487,10 @@ mod send_tests {
 
 #[cfg(test)]
 mod stray_sweep_tests {
-    //! The detached stray-draft sweep is bounded to one at a time
-    //! (ticket 8s0g): a sweep in flight makes further saves skip their
-    //! sweep instead of piling up unbounded detached work.
+    //! The detached stray-draft sweep is bounded to one runner at a time
+    //! (ticket 8s0g): a sweep in flight queues further saves' sweeps
+    //! (coalesced by Message-ID) instead of piling up unbounded detached
+    //! work, and the runner drains the queue before going idle again.
 
     use super::*;
     use crate::domain::operation::OperationId;
@@ -3426,42 +3504,83 @@ mod stray_sweep_tests {
     }
 
     #[tokio::test]
-    async fn a_second_sweep_is_skipped_while_one_is_in_flight() {
+    async fn a_second_sweep_is_queued_while_one_is_in_flight() {
         let backend = HimalayaCliBackend::new("himalaya", None, None, HashMap::new());
-        // Hold the single permit the way an in-flight sweep does.
-        let permit = backend
-            .sweeps
-            .clone()
-            .try_acquire_owned()
-            .expect("idle permit");
+        // Simulate an in-flight sweep holding the runner slot.
+        {
+            let mut queue = backend.sweep_queue.lock().expect("sweep queue lock");
+            queue.running = true;
+        }
         backend.delete_stray_draft_copies(&ctx(), "Drafts", None, &Some(String::from("<a@b>")));
-        // The skipped call neither took nor released the permit.
-        assert!(
-            backend.sweeps.try_acquire().is_err(),
-            "permit must still be held by the in-flight sweep"
-        );
-        drop(permit);
+        {
+            let queue = backend.sweep_queue.lock().expect("sweep queue lock");
+            assert!(queue.running, "the running sweep still owns the slot");
+            assert!(
+                queue.pending.contains_key("a@b"),
+                "the follow-up request is queued by bare Message-ID"
+            );
+        }
+        // A newer request for the same draft coalesces over the older one.
+        backend.delete_stray_draft_copies(&ctx(), "Drafts", None, &Some(String::from("<a@b>")));
+        let queue = backend.sweep_queue.lock().expect("sweep queue lock");
+        assert_eq!(queue.pending.len(), 1, "one pending entry per Message-ID");
     }
 
     #[tokio::test]
     async fn an_idle_sweep_slot_is_taken_and_released_by_a_spawned_sweep() {
         let backend = HimalayaCliBackend::new("no-such-himalaya", None, None, HashMap::new());
         backend.delete_stray_draft_copies(&ctx(), "Drafts", None, &Some(String::from("<a@b>")));
-        // The sweep took the permit; its processes fail fast (no such
-        // program), and when it ends the permit is released again.
+        // The sweep owns the runner slot; its processes fail fast (no
+        // such program), and when it ends the slot is released again.
         assert!(
-            backend.sweeps.try_acquire().is_err(),
-            "permit held while the sweep runs"
+            backend
+                .sweep_queue
+                .lock()
+                .expect("sweep queue lock")
+                .running,
+            "runner slot held while the sweep runs"
         );
         // Wait for the spawned sweep to finish its failed runs, then the
         // slot must be free again.
         for _ in 0..200 {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            if backend.sweeps.try_acquire().is_ok() {
+            if !backend
+                .sweep_queue
+                .lock()
+                .expect("sweep queue lock")
+                .running
+            {
                 return;
             }
         }
-        panic!("sweep permit was never released");
+        panic!("sweep runner slot was never released");
+    }
+
+    #[tokio::test]
+    async fn a_superseding_save_no_longer_cancels_the_detached_sweep() {
+        // Regression: the sweep used to inherit the save operation's
+        // cancellation token. Starting the next save cancelled the
+        // previous operation and killed the sweep mid-cleanup, leaving a
+        // duplicate draft behind on every rapid autosave.
+        let backend = HimalayaCliBackend::new("no-such-himalaya", None, None, HashMap::new());
+        let first_ctx = ctx();
+        backend.delete_stray_draft_copies(&first_ctx, "Drafts", None, &Some(String::from("<a@b>")));
+        // Supersede the save: its token fires, like the reducer does when
+        // a newer revision starts. The detached sweep holds its own token
+        // and must still finish by releasing the runner slot.
+        first_ctx.cancellation.cancel();
+        for _ in 0..200 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            if !backend
+                .sweep_queue
+                .lock()
+                .expect("sweep queue lock")
+                .running
+            {
+                return;
+            }
+        }
+        panic!("sweep was cancelled with its save operation");
     }
 
     /// Ticket jmxd: the registry carries the newest confirmed copy even

@@ -182,22 +182,59 @@ const QUOTE_WIDTH: usize = 996;
 /// when it carries visible content, else the `text/html` part converted
 /// to plain text. HTML-only mail is common and the reader shows it, so
 /// quoting a placeholder instead would drop what the user is reading.
+///
+/// Some mailers (notably Exchange/Outlook) include a tiny `text/plain`
+/// notice such as "Откройте письмо в HTML-совместимом клиенте." beside the
+/// real `text/html` body. That notice is not the message: when the HTML
+/// body converts to visible text, prefer it over a recognised placeholder.
 /// `None` only when neither part yields text.
 fn quotable_text(message: &Message) -> Option<String> {
-    if let Some(plain) = message
+    let plain = message
         .plain_body
         .as_deref()
-        .filter(|body| !body.trim().is_empty())
+        .filter(|body| !body.trim().is_empty());
+    let placeholder = plain.is_some_and(is_html_placeholder);
+    if let Some(plain) = plain
+        && !placeholder
     {
         return Some(plain.to_owned());
     }
-    let html = message.html_body.as_deref()?;
-    let text = crate::html::plain_text(html, QUOTE_WIDTH);
-    if text.trim().is_empty() {
-        None
-    } else {
-        Some(text)
+    if let Some(html) = message.html_body.as_deref() {
+        let text = crate::html::plain_text(html, QUOTE_WIDTH);
+        if !text.trim().is_empty() {
+            return Some(text);
+        }
     }
+    plain.map(str::to_owned)
+}
+
+/// Whether a non-empty `text/plain` body is just a boilerplate notice
+/// telling the reader to open the message in an HTML-capable client.
+/// Conservative: only short bodies carrying an explicit HTML-client
+/// marker, so real plain-text alternatives keep winning even when an HTML
+/// part exists beside them.
+fn is_html_placeholder(plain: &str) -> bool {
+    let trimmed = plain.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 300 {
+        return false;
+    }
+    let lower = trimmed.to_lowercase();
+    const MARKERS: [&str; 13] = [
+        "html-совместим",
+        "html совместим",
+        "html-клиент",
+        "html compatible",
+        "html-compatible",
+        "html capable",
+        "html-capable",
+        "open this email in an html",
+        "open this message in an html",
+        "view this email in an html",
+        "view this message in an html",
+        "requires an html",
+        "html version of this",
+    ];
+    MARKERS.iter().any(|marker| lower.contains(marker))
 }
 
 /// The original body, each line prefixed `> ` (bare `>` on empty lines).
@@ -412,6 +449,65 @@ mod tests {
         message.html_body = Some(String::from("<p>Forward me</p>"));
         let seed = seed_forward(&message);
         assert!(seed.body.contains("Forward me"), "{}", seed.body);
+    }
+
+    #[test]
+    fn html_placeholder_plain_falls_back_to_the_html_body_on_forward() {
+        let mut message = source();
+        message.plain_body = Some(String::from(
+            "Откройте письмо в HTML-совместимом клиенте.\r\n",
+        ));
+        message.html_body = Some(String::from(
+            "<html><body><p>Реальное содержимое письма</p></body></html>",
+        ));
+        let seed = seed_forward(&message);
+        assert!(
+            seed.body.contains("Реальное содержимое письма"),
+            "the HTML body is forwarded instead of the placeholder:\n{}",
+            seed.body
+        );
+        assert!(
+            !seed.body.contains("HTML-совместимом"),
+            "the placeholder is not forwarded:\n{}",
+            seed.body
+        );
+    }
+
+    #[test]
+    fn html_placeholder_plain_falls_back_to_the_html_body_on_reply() {
+        let mut message = source();
+        message.plain_body = Some(String::from(
+            "Please open this email in an HTML-compatible client.",
+        ));
+        message.html_body = Some(String::from("<p>Real reply content</p>"));
+        let seed = seed_reply(&message, ReplyKind::Reply, None);
+        assert!(
+            seed.body.contains("> Real reply content"),
+            "the converted HTML is quoted:\n{}",
+            seed.body
+        );
+        assert!(!seed.body.contains("HTML-compatible"), "{}", seed.body);
+    }
+
+    #[test]
+    fn a_short_real_plain_body_still_wins_over_html() {
+        let mut message = source();
+        message.plain_body = Some(String::from("See attached."));
+        message.html_body = Some(String::from(
+            "<p>See attached.</p><footer>Unsubscribe · Privacy</footer>",
+        ));
+        let seed = seed_reply(&message, ReplyKind::Reply, None);
+        assert!(seed.body.contains("> See attached."), "{}", seed.body);
+        assert!(!seed.body.contains("Unsubscribe"), "{}", seed.body);
+    }
+
+    #[test]
+    fn placeholder_plain_with_blank_html_keeps_the_plain_text() {
+        let mut message = source();
+        message.plain_body = Some(String::from("Откройте письмо в HTML-совместимом клиенте."));
+        message.html_body = Some(String::from("<div>   </div>"));
+        let seed = seed_forward(&message);
+        assert!(seed.body.contains("Откройте письмо"), "{}", seed.body);
     }
 
     #[test]

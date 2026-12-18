@@ -745,7 +745,18 @@ fn save_draft_adds_with_draft_flag_and_pipes_the_message() {
     );
     assert_eq!(
         &argv[1][5..],
-        ["list", "-m", "Drafts", "-p", "1", "-s", "100", "--json"]
+        [
+            "search",
+            "-m",
+            "Drafts",
+            "-p",
+            "1",
+            "-s",
+            "100",
+            "--json",
+            "--",
+            "mid:123.draft@tmail.local",
+        ]
     );
     // The serialized RFC 5322 message travels on stdin: library-built
     // headers, the stable Message-ID, Tmail's draft metadata, and the body.
@@ -803,7 +814,18 @@ fn save_draft_runs_the_replacement_sweep_only_after_confirm() {
     );
     assert_eq!(
         &argv[1][5..],
-        ["list", "-m", "Drafts", "-p", "1", "-s", "100", "--json"]
+        [
+            "search",
+            "-m",
+            "Drafts",
+            "-p",
+            "1",
+            "-s",
+            "100",
+            "--json",
+            "--",
+            "mid:123.draft@tmail.local",
+        ]
     );
 }
 
@@ -822,7 +844,18 @@ fn save_draft_sweeps_stray_copies_by_message_id_two_phase() {
     );
     assert_eq!(
         &argv[1][5..],
-        ["list", "-m", "Drafts", "-p", "1", "-s", "100", "--json"]
+        [
+            "search",
+            "-m",
+            "Drafts",
+            "-p",
+            "1",
+            "-s",
+            "100",
+            "--json",
+            "--",
+            "mid:123.draft@tmail.local",
+        ]
     );
     assert_eq!(
         &argv[2][5..],
@@ -830,7 +863,18 @@ fn save_draft_sweeps_stray_copies_by_message_id_two_phase() {
     );
     assert_eq!(
         &argv[3][5..],
-        ["list", "-m", "Archive", "-p", "1", "-s", "100", "--json"]
+        [
+            "search",
+            "-m",
+            "Archive",
+            "-p",
+            "1",
+            "-s",
+            "100",
+            "--json",
+            "--",
+            "mid:123.draft@tmail.local",
+        ]
     );
     assert_eq!(
         &argv[4][5..],
@@ -903,9 +947,10 @@ exit 0
 /// Ticket jmxd, the reported construction replayed at the process
 /// contract: save #1's sweep spawns (keep = d1) and parks on its
 /// listing while save #2 confirms d2 and publishes it — save #2's own
-/// sweep is skipped (ticket 8s0g). On release, sweep #1 — stale keep in
-/// hand — must delete d1 (a true stray) and keep d2 (the registry's
-/// newest): the journal then matches the server.
+/// sweep queues behind #1 (the single runner serializes them). On
+/// release, sweep #1 — stale keep in hand — must delete d1 (a true
+/// stray) and keep d2 (the registry's newest); the queued sweep then
+/// runs and still never targets d2: the journal matches the server.
 #[test]
 fn a_stale_sweep_keep_deletes_only_the_genuinely_older_copy() {
     let dir = TempDir::new().expect("journal tempdir");
@@ -978,8 +1023,8 @@ fn a_stale_sweep_keep_deletes_only_the_genuinely_older_copy() {
             .expect("sweep #1 parked");
         assert_eq!(records.len(), 2, "add #1 + parked listing #1");
 
-        // Save #2: add -> d2, registry <- d2, and its sweep is skipped
-        // — sweep #1 still holds the single-sweep permit.
+        // Save #2: add -> d2, registry <- d2; its sweep is queued behind
+        // sweep #1 while #1 is parked on its listing.
         backend
             .save_draft(ctx(), draft_snapshot(2, Some("d1")))
             .await
@@ -989,27 +1034,39 @@ fn a_stale_sweep_keep_deletes_only_the_genuinely_older_copy() {
         assert_eq!(
             records.len(),
             3,
-            "add #2 ran; sweep #2 was skipped while #1 is parked: {records:?}"
+            "add #2 ran; sweep #2 queued while #1 is parked: {records:?}"
         );
         let listings = records
             .iter()
             .filter(|invocation| invocation.iter().any(|arg| arg == "envelope"))
             .count();
-        assert_eq!(listings, 1, "exactly one sweep listing: {records:?}");
+        assert_eq!(
+            listings, 1,
+            "exactly one running sweep listing: {records:?}"
+        );
 
         // Release the listing: sweep #1 reads the registry (newest =
         // d2) right before each deletion.
         std::fs::write(barrier, b"go").expect("release barrier");
-        let records = wait_for_records(Path::new(argv_log), 4)
+        let records = wait_for_records(Path::new(argv_log), 6)
             .await
-            .expect("sweep #1 deletion recorded");
+            .expect("both sweeps recorded");
         assert_eq!(
             &records[3][5..],
             ["delete", "-m", "Drafts", "d1", "--json"],
             "the stale keep's own copy is a stray under the registry-newest rule"
         );
-        // Give the (single-delete) sweep a moment to end, then prove
-        // d2 was never targeted.
+        assert!(
+            records[4].iter().any(|arg| arg == "search"),
+            "the queued follow-up sweep runs after the first: {records:?}"
+        );
+        assert_eq!(
+            &records[5][5..],
+            ["delete", "-m", "Drafts", "d1", "--json"],
+            "the queued sweep re-checks the registry and deletes only strays"
+        );
+        // Give the runner a moment to settle, then prove d2 was never
+        // targeted by either sweep.
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         let records = recorded_argv(Path::new(argv_log));
         let deletes_d2 = records
@@ -1154,6 +1211,8 @@ fn send_pipes_the_serialized_message_on_stdin_with_exact_argv() {
             "probe".to_string(),
             "message".to_string(),
             "send".to_string(),
+            "--save".to_string(),
+            "Sent".to_string(),
             "--json".to_string(),
         ]]
     );

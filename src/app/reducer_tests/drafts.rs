@@ -748,7 +748,16 @@ fn send_success_leaves_the_composer_and_resolves_the_draft() {
         }
         other => panic!("expected DeleteDraft(Sent), got {other:?}"),
     }
-    assert!(s.session.operations.get(cleanup_id).is_some());
+    let cleanup_op = s
+        .session
+        .operations
+        .get(cleanup_id)
+        .expect("cleanup registered");
+    assert_eq!(
+        cleanup_op.origin,
+        OperationOrigin::Background,
+        "post-send cleanup must not hold the foreground spinner"
+    );
 }
 
 /// The first push of a new draft added a remote copy to the Drafts
