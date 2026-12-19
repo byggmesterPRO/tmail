@@ -3,6 +3,7 @@ name = "tmail"
 version = "1.2.0"
 edition = "2024"
 description = "Tmail: a Gmail-inspired, keyboard-first terminal email client backed by the Himalaya CLI"
+license = "MIT OR Apache-2.0"
 
 [dependencies]
 anyhow = "1"
