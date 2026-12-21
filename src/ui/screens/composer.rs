@@ -540,9 +540,12 @@ fn draft_status(composer: &ComposerState) -> Option<(String, bool)> {
             _ => Some((String::from("Unsaved changes"), false)),
         };
     }
-    draft
-        .saved_at
-        .map(|at| (format!("Draft saved · {}", at.format("%H:%M")), false))
+    draft.saved_at.map(|at| {
+        let time = at
+            .format(time::macros::format_description!("[hour]:[minute]"))
+            .expect("time format is valid");
+        (format!("Draft saved · {time}"), false)
+    })
 }
 
 #[cfg(test)]

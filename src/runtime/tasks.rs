@@ -2750,7 +2750,7 @@ mod cache_tests {
             to: Vec::new(),
             subject: String::from(id),
             snippet: None,
-            timestamp: chrono::DateTime::parse_from_rfc3339("2026-09-02T10:00:00+00:00")
+            timestamp: crate::domain::time::parse_rfc3339("2026-09-02T10:00:00+00:00")
                 .expect("fixed ts"),
             is_read: false,
             is_starred: false,

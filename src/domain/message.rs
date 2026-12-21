@@ -1,7 +1,7 @@
 use super::Address;
 use crate::domain::mailbox::MailboxId;
-use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 /// Opaque backend message identifier (RFC `Message-ID` is tracked separately
 /// once the backend lands; see ADR 0001 finding 4). Serializable so typed
@@ -39,7 +39,8 @@ pub struct MessageHeaders {
     pub bcc: Vec<Address>,
     /// Parsed `Date` header in its source offset; `None` when missing or
     /// unparseable (the UI falls back to a stable placeholder).
-    pub date: Option<DateTime<FixedOffset>>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub date: Option<OffsetDateTime>,
     pub message_id: Option<String>,
     /// Bare `In-Reply-To` id (`None` when absent); what reply seeding
     /// preserves (plan §14, Phase 7.4).
@@ -115,7 +116,8 @@ pub struct MessageSummary {
     /// Not available from `envelope list` on maildir (ADR 0001 finding 2);
     /// the UI must tolerate absence.
     pub snippet: Option<String>,
-    pub timestamp: DateTime<FixedOffset>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub timestamp: OffsetDateTime,
     pub is_read: bool,
     pub is_starred: bool,
     pub has_attachments: bool,

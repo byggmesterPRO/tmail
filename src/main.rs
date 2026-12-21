@@ -17,7 +17,6 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
-use chrono::Local;
 use tokio::sync::mpsc;
 
 use tmail::app::operation::PlatformOperation;
@@ -679,7 +678,7 @@ async fn run_event_loop(
             }
             assets.applied_title = title;
         }
-        let now = Local::now().fixed_offset();
+        let now = tmail::domain::time::now_local();
         // The top-right clock is config-gated and off by default (ticket
         // w7f5): an empty label renders nothing.
         let clock_label = if config.ui.clock {

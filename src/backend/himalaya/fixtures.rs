@@ -177,26 +177,19 @@ fn ids(value: &mail_parser::HeaderValue<'_>) -> Vec<String> {
 /// A mail-parser date as the RFC 3339 string the view carries (`Z` for
 /// UTC), `None` for an unrepresentable wall clock.
 fn rfc3339(date: &mail_parser::DateTime) -> Option<String> {
-    use chrono::{FixedOffset, SecondsFormat, TimeZone};
-
     let minutes = i32::from(date.tz_hour) * 60 + i32::from(date.tz_minute);
     let seconds = if date.tz_before_gmt {
         -minutes * 60
     } else {
         minutes * 60
     };
-    let offset = FixedOffset::east_opt(seconds)?;
-    offset
-        .with_ymd_and_hms(
-            i32::from(date.year),
-            u32::from(date.month),
-            u32::from(date.day),
-            u32::from(date.hour),
-            u32::from(date.minute),
-            u32::from(date.second),
-        )
-        .single()
-        .map(|date| date.to_rfc3339_opts(SecondsFormat::Secs, true))
+    let offset = time::UtcOffset::from_whole_seconds(seconds).ok()?;
+    let month = time::Month::try_from(date.month).ok()?;
+    let calendar_date =
+        time::Date::from_calendar_date(i32::from(date.year), month, date.day).ok()?;
+    let clock = time::Time::from_hms(date.hour, date.minute, date.second).ok()?;
+    let datetime = time::PrimitiveDateTime::new(calendar_date, clock).assume_offset(offset);
+    Some(crate::domain::time::format_rfc3339(datetime))
 }
 
 #[cfg(test)]

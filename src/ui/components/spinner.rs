@@ -165,7 +165,7 @@ const KR_FRAME_MS: u64 = 80;
 
 /// Render the scanner into `area` (opencode prompt spinner: width 8,
 /// blocks style, lead + alpha-faded trail over faint dots). The phase is
-/// wall-clock driven: `now_millis` (a `DateTime::timestamp_millis()`) is
+/// wall-clock driven: `now_millis` (derived from `OffsetDateTime`) is
 /// divided by the frame duration, so the animation runs at opencode's
 /// tempo regardless of the tick counter's cadence.
 ///
@@ -243,8 +243,8 @@ pub fn pane_millis(state: &AppState) -> u64 {
 /// pre-epoch clock can never make the phase arithmetic underflow. The
 /// one shared computation for every loader (issue pbcn: the topbar and
 /// the pane loaders used to duplicate it).
-pub fn millis_of(now: chrono::DateTime<chrono::FixedOffset>) -> u64 {
-    now.timestamp_millis().max(0) as u64
+pub fn millis_of(now: time::OffsetDateTime) -> u64 {
+    (now.unix_timestamp_nanos().max(0) / 1_000_000) as u64
 }
 
 /// Render the loader centered in `area` (ticket m3by: every pane loader

@@ -227,10 +227,7 @@ pub(crate) fn leave_composer(state: &mut AppState) -> Vec<Effect> {
 /// dirty draft, transition it to saving and start one save operation. The
 /// registry supersedes any older save of the same draft, so only the
 /// newest revision is ever pushed (ADR 0002 §D.2 coalescing).
-pub(crate) fn autosave_tick(
-    state: &mut AppState,
-    now: chrono::DateTime<chrono::FixedOffset>,
-) -> Vec<Effect> {
+pub(crate) fn autosave_tick(state: &mut AppState, now: time::OffsetDateTime) -> Vec<Effect> {
     let Some(composer) = state.session.composer.as_mut() else {
         return Vec::new();
     };

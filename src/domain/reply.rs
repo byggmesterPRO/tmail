@@ -156,6 +156,15 @@ fn prefixed_subject(subject: &str, prefix: &str) -> String {
     }
 }
 
+/// Format a header date for reply/forward prose (`YYYY-MM-DD HH:MM`) in
+/// the timestamp's own offset.
+fn format_date_time(date: time::OffsetDateTime) -> String {
+    date.format(time::macros::format_description!(
+        "[year]-[month]-[day] [hour]:[minute]"
+    ))
+    .expect("date-time format is valid")
+}
+
 /// The attribution line above the quoted body.
 fn wrote_line(message: &Message) -> String {
     let author = message
@@ -165,7 +174,7 @@ fn wrote_line(message: &Message) -> String {
         .map(Address::to_field)
         .unwrap_or_else(|| String::from("(unknown sender)"));
     match message.headers.date {
-        Some(date) => format!("On {}, {} wrote:", date.format("%Y-%m-%d %H:%M"), author),
+        Some(date) => format!("On {}, {} wrote:", format_date_time(date), author),
         None => format!("On an unknown date, {author} wrote:"),
     }
 }
@@ -262,7 +271,7 @@ fn forwarded_block(message: &Message) -> String {
     let date = message
         .headers
         .date
-        .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
+        .map(format_date_time)
         .unwrap_or_else(|| String::from("(unknown date)"));
     let subject = if message.headers.subject.is_empty() {
         String::from("(no subject)")
@@ -333,7 +342,8 @@ mod tests {
                 }],
                 bcc: Vec::new(),
                 date: Some(
-                    DateTime::parse_from_rfc3339("2026-09-02T10:03:40+03:00").expect("valid date"),
+                    crate::domain::time::parse_rfc3339("2026-09-02T10:03:40+03:00")
+                        .expect("valid date"),
                 ),
                 message_id: Some(String::from("3180034027954358661@tmail.local")),
                 in_reply_to: None,
@@ -344,8 +354,6 @@ mod tests {
             attachments: Vec::new(),
         }
     }
-
-    use chrono::DateTime;
 
     #[test]
     fn reply_addresses_the_sender_and_preserves_thread_headers() {

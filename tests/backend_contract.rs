@@ -163,7 +163,10 @@ fn envelope_rows_map_to_domain_summaries() {
     assert_eq!(third.subject, "Grüße 🎉");
     assert!(third.from.is_empty());
     assert_eq!(third.message_id, None);
-    assert_eq!(third.timestamp.to_rfc3339(), "1970-01-01T00:00:00+00:00");
+    assert_eq!(
+        tmail::domain::time::format_rfc3339(third.timestamp),
+        "1970-01-01T00:00:00Z"
+    );
 }
 
 #[test]
@@ -454,7 +457,10 @@ fn message_read_argv_is_exact_and_maps_domain_message() {
     assert_eq!(message.headers.to[0].email, "probe@tmail.local");
     assert_eq!(message.headers.message_id.as_deref(), Some("1@tmail.local"));
     assert_eq!(
-        message.headers.date.map(|d| d.to_rfc3339()),
+        message
+            .headers
+            .date
+            .map(tmail::domain::time::format_rfc3339),
         Some("2026-09-02T10:03:40+03:00".to_string())
     );
     assert_eq!(

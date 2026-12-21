@@ -666,7 +666,7 @@ fn auto_refresh_tick_fires_nothing_behind_the_wizard() {
     no_effects(&reduce(
         &mut state,
         Action::Tick {
-            now: Box::new(crate::app::mock::now() + chrono::Duration::seconds(60)),
+            now: Box::new(crate::app::mock::now() + time::Duration::seconds(60)),
         },
     ));
     assert!(state.session.operations.is_empty());

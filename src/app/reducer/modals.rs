@@ -25,10 +25,7 @@ use crate::app::state::{AppState, Loadable};
 /// renderer fades it toward the background over the closing 0.3 s of the
 /// window (`statusbar::render`); here it only leaves the state. The
 /// default `0` keeps a message until the next one replaces it.
-pub(crate) fn clear_expired_status(
-    state: &mut AppState,
-    now: chrono::DateTime<chrono::FixedOffset>,
-) {
+pub(crate) fn clear_expired_status(state: &mut AppState, now: time::OffsetDateTime) {
     if state.settings.status_timeout_seconds == 0 || state.session.status.message.is_none() {
         return;
     }
@@ -41,7 +38,7 @@ pub(crate) fn clear_expired_status(
         state.session.status.shown_at = Some(now);
         return;
     };
-    let elapsed = (now - shown_at).num_seconds().max(0) as u64;
+    let elapsed = (now - shown_at).whole_seconds().max(0) as u64;
     if elapsed >= state.settings.status_timeout_seconds {
         state.session.status.message = None;
         state.session.status.shown_at = None;

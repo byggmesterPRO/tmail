@@ -125,10 +125,7 @@ pub(crate) fn refresh(state: &mut AppState) -> Vec<Effect> {
 /// it stands down while a modal is open, the composer is on screen, or any
 /// operation is in flight, and retries on the next tick once they clear.
 /// The first tick arms the timer (the reducer has no clock before then).
-pub(crate) fn auto_refresh_tick(
-    state: &mut AppState,
-    now: chrono::DateTime<chrono::FixedOffset>,
-) -> Vec<Effect> {
+pub(crate) fn auto_refresh_tick(state: &mut AppState, now: time::OffsetDateTime) -> Vec<Effect> {
     if state.settings.refresh_interval_seconds == 0 {
         return Vec::new();
     }
@@ -136,7 +133,7 @@ pub(crate) fn auto_refresh_tick(
         state.session.last_refresh_at = Some(now);
         return Vec::new();
     };
-    let elapsed = (now - last).num_seconds().max(0) as u64;
+    let elapsed = (now - last).whole_seconds().max(0) as u64;
     if elapsed < state.settings.refresh_interval_seconds {
         return Vec::new();
     }

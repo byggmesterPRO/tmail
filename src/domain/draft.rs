@@ -21,8 +21,8 @@
 
 use std::path::PathBuf;
 
-use chrono::{DateTime, Duration, FixedOffset};
 use serde::{Deserialize, Serialize};
+use time::{Duration, OffsetDateTime};
 
 use crate::domain::MessageId;
 use crate::domain::address::to_field_list;
@@ -87,9 +87,9 @@ pub struct Draft {
     /// The newest revision confirmed saved (journal + remote).
     pub saved_revision: u64,
     /// When the newest successful save completed (`Draft saved · HH:MM`).
-    pub saved_at: Option<DateTime<FixedOffset>>,
+    pub saved_at: Option<OffsetDateTime>,
     /// When the newest revision was edited (drives the debounce).
-    pub last_edit_at: Option<DateTime<FixedOffset>>,
+    pub last_edit_at: Option<OffsetDateTime>,
     pub save: DraftSaveState,
     /// Minted before the first save; `None` for a never-saved draft.
     pub local_id: Option<DraftId>,
@@ -173,7 +173,7 @@ impl Draft {
     /// Record a content edit: bump the revision and (re)arm the debounce.
     /// An edit during an in-flight save re-dirties the draft, so the state
     /// machine always follows with another save (plan §14 acceptance).
-    pub fn note_edit(&mut self, now: Option<DateTime<FixedOffset>>) {
+    pub fn note_edit(&mut self, now: Option<OffsetDateTime>) {
         self.revision += 1;
         if now.is_some() {
             self.last_edit_at = now;
@@ -183,7 +183,7 @@ impl Draft {
 
     /// Whether the debounce window has elapsed and an autosave is due.
     /// `delay_ms` is the configured `[tmail.composer].autosave_delay_ms`.
-    pub fn autosave_due(&self, now: DateTime<FixedOffset>, delay_ms: u64) -> bool {
+    pub fn autosave_due(&self, now: OffsetDateTime, delay_ms: u64) -> bool {
         let delay = Duration::milliseconds(delay_ms.max(1) as i64);
         self.save == DraftSaveState::Debouncing
             && self.last_edit_at.is_some_and(|at| now - at >= delay)
@@ -197,7 +197,7 @@ impl Draft {
     /// identity and the sent-draft cleanup can sweep every copy by
     /// envelope — including one a leave-time forced save pushes after the
     /// send started.
-    pub fn mint_identities(&mut self, now: DateTime<FixedOffset>) {
+    pub fn mint_identities(&mut self, now: OffsetDateTime) {
         if self.local_id.is_some() {
             return;
         }
@@ -207,15 +207,9 @@ impl Draft {
         // other draft's journal file). Mix in a random 32-bit suffix; the
         // stamp keeps ids sortable by creation time.
         //
-        // The fallback must be lazy and self-safe (review 32):
-        // `unwrap_or` evaluates its argument eagerly, so a clock outside
-        // chrono's i64-nanos span — exactly when the fallback runs — used
-        // to panic on the multiply itself (debug). The millis scaling is
-        // saturating, so even an absurd injected clock degrades to a
-        // bounded stamp instead of breaking identity minting.
-        let stamp = now
-            .timestamp_nanos_opt()
-            .unwrap_or_else(|| now.timestamp_millis().saturating_mul(1_000_000));
+        // `unix_timestamp_nanos` is i128-wide, so even a far-future
+        // injected clock mints a stamp without overflow (review 32).
+        let stamp = now.unix_timestamp_nanos();
         let salt = fastrand::u32(..);
         self.local_id = Some(DraftId(format!("local-{stamp}-{salt:08x}")));
         if self.message_id.is_none() {
@@ -231,7 +225,7 @@ impl Draft {
     /// from the Drafts mailbox already carries the copy's `Message-ID` —
     /// it is kept, so the save replaces that copy instead of adding a
     /// second one (ADR 0002 §D.3).
-    pub fn start_save(&mut self, now: DateTime<FixedOffset>) -> DraftSnapshot {
+    pub fn start_save(&mut self, now: OffsetDateTime) -> DraftSnapshot {
         self.save = DraftSaveState::Saving;
         self.mint_identities(now);
         self.snapshot()
@@ -253,7 +247,7 @@ impl Draft {
         &mut self,
         revision: u64,
         remote_id: MessageId,
-        at: Option<DateTime<FixedOffset>>,
+        at: Option<OffsetDateTime>,
     ) -> bool {
         // Staleness is judged against the revision this confirmation is
         // older than, before the guard is raised.
@@ -337,7 +331,7 @@ mod tests {
     use super::*;
     use crate::domain::{Address, MailboxId, MessageHeaders};
 
-    fn at(secs: i64) -> DateTime<FixedOffset> {
+    fn at(secs: i64) -> OffsetDateTime {
         crate::domain::time::from_unix(crate::domain::time::MOCK_NOW_SECS + secs)
             .expect("valid epoch")
     }
@@ -627,11 +621,9 @@ mod tests {
         assert!(d.autosave_due(at(32), DEFAULT_AUTOSAVE_DELAY_MS));
     }
 
-    /// mint_identities must survive a clock anywhere the FixedOffset
-    /// domain supports (review 32): the eagerly evaluated fallback used
-    /// to panic on exactly the far-future dates where
-    /// `timestamp_nanos_opt()` is None — when the fallback was supposed
-    /// to take over.
+    /// mint_identities must survive a clock anywhere the OffsetDateTime
+    /// domain supports (review 32): far-future dates mint a stamp without
+    /// overflow.
     #[test]
     fn identities_mint_for_a_far_future_clock_without_panicking() {
         let far_future =

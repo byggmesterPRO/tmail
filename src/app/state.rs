@@ -16,11 +16,11 @@ use crate::app::reader::CachedReaderDoc;
 use crate::app::route::Route;
 use crate::domain::{Mailbox, MailboxId, MailboxRole, Message, MessageId, MessageSummary, Page};
 use crate::view::theme::Theme;
-use chrono::{DateTime, FixedOffset};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use time::OffsetDateTime;
 
 /// Async load lifecycle for backend-fed collections (mock-fed in Phase 1).
 /// `Idle` marks a slot that is not currently in use (no message open).
@@ -116,7 +116,7 @@ pub struct StatusState {
     /// `[tmail].status_timeout` fade-and-clear timer. `None` while no
     /// message is up, or the clock has not ticked yet (the reducer has no
     /// time source before the first tick).
-    pub shown_at: Option<DateTime<FixedOffset>>,
+    pub shown_at: Option<OffsetDateTime>,
 }
 
 /// The config-derived knobs, seeded once from the shared TOML file at
@@ -311,7 +311,7 @@ pub struct SessionState {
     pub status: StatusState,
     /// Last wall clock delivered by `Action::Tick { now }`: the
     /// reducer's only source of time (autosave debounce, saved-at stamps).
-    pub clock: Option<DateTime<FixedOffset>>,
+    pub clock: Option<OffsetDateTime>,
     pub quit_requested: bool,
     /// Last known terminal size; drives the responsive layout (plan §18).
     pub size: (u16, u16),
@@ -322,7 +322,7 @@ pub struct SessionState {
     pub search_return: Option<ListStash>,
     /// Injected-clock timestamp of the last refresh (manual or automatic),
     /// the timer's arm point. `None` until the first tick arms it.
-    pub last_refresh_at: Option<DateTime<FixedOffset>>,
+    pub last_refresh_at: Option<OffsetDateTime>,
     /// Sanitized detail of the last *background* refresh failure
     /// (Phase 9.6): a failure announces the status once per failure
     /// streak — every further failure opening the streak (identical or

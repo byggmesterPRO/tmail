@@ -6,45 +6,64 @@
 //!
 //! Reader meta line (absolute): `Mon, Sep 1 · 18:32` (mockup `.mm-date`).
 
-use chrono::{DateTime, Datelike, FixedOffset};
+use time::OffsetDateTime;
+use time::macros::format_description;
 
-pub fn format_clock(now: DateTime<FixedOffset>) -> String {
-    now.format("%a %b %-d · %H:%M").to_string()
+pub fn format_clock(now: OffsetDateTime) -> String {
+    now.format(format_description!(
+        "[weekday repr:short] [month repr:short] [day padding:none] · [hour]:[minute]"
+    ))
+    .expect("clock format is valid")
 }
 
 /// Absolute header date for the reader meta line.
-pub fn format_absolute(timestamp: DateTime<FixedOffset>) -> String {
-    timestamp.format("%a, %b %-d · %H:%M").to_string()
+pub fn format_absolute(timestamp: OffsetDateTime) -> String {
+    timestamp
+        .format(format_description!(
+            "[weekday repr:short], [month repr:short] [day padding:none] · [hour]:[minute]"
+        ))
+        .expect("absolute date format is valid")
 }
 
-pub fn format_relative(now: DateTime<FixedOffset>, timestamp: DateTime<FixedOffset>) -> String {
+pub fn format_relative(now: OffsetDateTime, timestamp: OffsetDateTime) -> String {
     if timestamp > now {
         // Clock skew or future-dated mail: show the time of day.
-        return timestamp.format("%H:%M").to_string();
+        return format_time(timestamp);
     }
-    let today = now.date_naive();
-    let day = timestamp.date_naive();
+    let today = now.date();
+    let day = timestamp.date();
     if day == today {
-        timestamp.format("%H:%M").to_string()
+        format_time(timestamp)
     } else if day.year() == today.year() {
-        timestamp.format("%b %-d").to_string()
+        timestamp
+            .format(format_description!("[month repr:short] [day padding:none]"))
+            .expect("month-day format is valid")
     } else {
-        timestamp.format("%Y").to_string()
+        timestamp
+            .format(format_description!("[year]"))
+            .expect("year format is valid")
     }
+}
+
+fn format_time(timestamp: OffsetDateTime) -> String {
+    timestamp
+        .format(format_description!("[hour]:[minute]"))
+        .expect("time format is valid")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use time::{Date, Month, PrimitiveDateTime, Time};
 
-    fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<FixedOffset> {
-        crate::domain::time::TZ_PLUS_3
-            .with_ymd_and_hms(y, m, d, h, min, 0)
-            .unwrap()
+    fn at(y: i32, m: u8, d: u8, h: u8, min: u8) -> OffsetDateTime {
+        let month = Month::try_from(m).expect("valid month");
+        let date = Date::from_calendar_date(y, month, d).expect("valid date");
+        let time = Time::from_hms(h, min, 0).expect("valid time");
+        PrimitiveDateTime::new(date, time).assume_offset(crate::domain::time::TZ_PLUS_3)
     }
 
-    fn now() -> DateTime<FixedOffset> {
+    fn now() -> OffsetDateTime {
         at(2026, 9, 2, 10, 47)
     }
 

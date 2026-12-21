@@ -1461,7 +1461,7 @@ impl HimalayaCliBackend {
 
         let bare_message_id = bare_message_id(message_id);
         let mut builder = MessageBuilder::new()
-            .date(chrono::Utc::now().timestamp())
+            .date(time::OffsetDateTime::now_utc().unix_timestamp())
             .header(
                 "X-Tmail-Draft-Id",
                 mail_builder::headers::raw::Raw::from(draft.local_id.0.clone()),
@@ -1536,11 +1536,11 @@ impl HimalayaCliBackend {
             Some(id) => bare_message_id(id),
             None => format!(
                 "{}.send@tmail.local",
-                chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+                time::OffsetDateTime::now_utc().unix_timestamp_nanos()
             ),
         };
         let mut builder = MessageBuilder::new()
-            .date(chrono::Utc::now().timestamp())
+            .date(time::OffsetDateTime::now_utc().unix_timestamp())
             .message_id(message_id)
             .from(MailAddress::new_address(
                 self.account_display_name.clone(),

@@ -513,8 +513,8 @@ fn address_list_or(addresses: &[crate::domain::Address], placeholder: &str) -> S
 /// Reader meta date. The envelope fallback timestamp is the Unix epoch
 /// (ADR 0001 finding 2: missing/unparseable dates); render that as an
 /// explicit unknown instead of 1970.
-fn date_label(timestamp: chrono::DateTime<chrono::FixedOffset>) -> String {
-    if timestamp.timestamp() == 0 {
+fn date_label(timestamp: time::OffsetDateTime) -> String {
+    if timestamp.unix_timestamp() == 0 {
         String::from("unknown date")
     } else {
         dates::format_absolute(timestamp)
@@ -1155,7 +1155,7 @@ mod tests {
 
     /// The envelope fallback timestamp (missing/unparseable Date) renders
     /// as an explicit unknown instead of 1970.
-    fn fixed_epoch() -> chrono::DateTime<chrono::FixedOffset> {
+    fn fixed_epoch() -> time::OffsetDateTime {
         crate::domain::time::epoch()
     }
 }

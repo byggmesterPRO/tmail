@@ -21,7 +21,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use chrono::{Datelike, Local};
+use time::macros::format_description;
+use time::{Date, OffsetDateTime};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::EnvFilter;
 
@@ -98,7 +99,7 @@ fn prune_old_logs(dir: &std::path::Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let cutoff = chrono::Utc::now().date_naive() - chrono::Duration::days(LOG_RETENTION_DAYS);
+    let cutoff = OffsetDateTime::now_utc().date() - time::Duration::days(LOG_RETENTION_DAYS);
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(date) = name
@@ -107,7 +108,7 @@ fn prune_old_logs(dir: &std::path::Path) {
         else {
             continue;
         };
-        let Ok(date) = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
+        let Ok(date) = Date::parse(date, format_description!("[year]-[month]-[day]")) else {
             continue;
         };
         if date < cutoff
@@ -134,7 +135,7 @@ struct PrivateDailyWriter {
     dir: PathBuf,
     /// The date of the currently open file (`None` until, and after any
     /// failed reopen).
-    open_date: Option<chrono::NaiveDate>,
+    open_date: Option<Date>,
     file: Option<fs::File>,
 }
 
@@ -154,7 +155,7 @@ impl PrivateDailyWriter {
     /// an existing file — a same-day restart must never truncate the
     /// accumulated log — and repairs a stale loose mode (`0600` re-set
     /// explicitly, like [`private_fs::open`]).
-    fn ensure_open_for(&mut self, date: chrono::NaiveDate) -> io::Result<()> {
+    fn ensure_open_for(&mut self, date: Date) -> io::Result<()> {
         if self.open_date == Some(date) && self.file.is_some() {
             return Ok(());
         }
@@ -183,7 +184,7 @@ impl PrivateDailyWriter {
     /// synthetic one; production passes today's local date from the
     /// trait impl). A failed ensure drops just this payload and resets
     /// the handle so the next write retries the open.
-    fn write_for_date(&mut self, date: chrono::NaiveDate, buf: &[u8]) -> io::Result<usize> {
+    fn write_for_date(&mut self, date: Date, buf: &[u8]) -> io::Result<usize> {
         match self.ensure_open_for(date) {
             Ok(()) => self
                 .file
@@ -201,13 +202,18 @@ impl PrivateDailyWriter {
 
 /// The appender's file-name suffix (the pattern [`prune_old_logs`]
 /// recognizes and the same day-file name the shared appender used).
-fn format_date(date: chrono::NaiveDate) -> String {
-    format!("{}-{:02}-{:02}", date.year(), date.month(), date.day())
+fn format_date(date: Date) -> String {
+    format!(
+        "{}-{:02}-{:02}",
+        date.year(),
+        u8::from(date.month()),
+        date.day()
+    )
 }
 
 impl io::Write for PrivateDailyWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.write_for_date(Local::now().date_naive(), buf)
+        self.write_for_date(crate::domain::time::now_local().date(), buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -271,10 +277,10 @@ mod tests {
     fn logs_past_the_retention_window_are_pruned() {
         let dir = tempfile::TempDir::new().expect("tempdir");
         let path = |name: &str| dir.path().join(name);
-        let ancient =
-            chrono::Utc::now().date_naive() - chrono::Duration::days(LOG_RETENTION_DAYS + 1);
+        let today = OffsetDateTime::now_utc().date();
+        let ancient = today - time::Duration::days(LOG_RETENTION_DAYS + 1);
         fs::write(path(&format!("tmail.log.{ancient}")), b"old").expect("ancient log");
-        let boundary = chrono::Utc::now().date_naive() - chrono::Duration::days(LOG_RETENTION_DAYS);
+        let boundary = today - time::Duration::days(LOG_RETENTION_DAYS);
         fs::write(path(&format!("tmail.log.{boundary}")), b"boundary").expect("boundary log");
         fs::write(path("tmail.log.garbage"), b"unparsable").expect("unparsable name");
         fs::write(path("unrelated.txt"), b"unrelated").expect("unrelated file");
@@ -327,6 +333,7 @@ mod tests {
     mod private_file_tests {
         use super::*;
         use std::os::unix::fs::PermissionsExt;
+        use time::Month;
 
         fn mode(path: &Path) -> u32 {
             fs::metadata(path)
@@ -336,11 +343,12 @@ mod tests {
                 & 0o777
         }
 
-        fn date(y: i32, m: u32, d: u32) -> chrono::NaiveDate {
-            chrono::NaiveDate::from_ymd_opt(y, m, d).expect("valid date")
+        fn date(y: i32, m: u8, d: u8) -> Date {
+            let month = Month::try_from(m).expect("valid month");
+            Date::from_calendar_date(y, month, d).expect("valid date")
         }
 
-        fn log_file(dir: &Path, day: chrono::NaiveDate) -> PathBuf {
+        fn log_file(dir: &Path, day: Date) -> PathBuf {
             dir.join(format!("tmail.log.{}", format_date(day)))
         }
 

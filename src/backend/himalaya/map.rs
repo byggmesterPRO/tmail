@@ -7,8 +7,6 @@
 
 use std::collections::HashMap;
 
-use chrono::DateTime;
-
 use super::dto;
 use crate::domain::time;
 use crate::domain::{
@@ -93,7 +91,7 @@ fn map_envelope(dto: dto::EnvelopeDto, mailbox_id: &MailboxId) -> MessageSummary
         timestamp: dto
             .date
             .as_deref()
-            .and_then(|date| DateTime::parse_from_rfc3339(date).ok())
+            .and_then(time::parse_rfc3339)
             .unwrap_or_else(time::epoch),
         is_read: has_flag(&dto.flags, "\\Seen", "seen"),
         is_starred: has_flag(&dto.flags, "\\Flagged", "flagged"),
@@ -143,10 +141,7 @@ pub(crate) fn message(dto: dto::MessageReadDto, locator: MessageLocator) -> Mess
             // Draft copies stored in the Drafts mailbox keep their Bcc
             // header so reopening recovers the hidden recipients.
             bcc: headers.bcc.iter().map(address).collect(),
-            date: headers
-                .date
-                .as_deref()
-                .and_then(|date| DateTime::parse_from_rfc3339(date).ok()),
+            date: headers.date.as_deref().and_then(time::parse_rfc3339),
             // Decoded header bytes must never carry CR/LF into reply
             // seeding, which writes them back as `In-Reply-To:`.
             message_id: headers
@@ -424,7 +419,10 @@ mod tests {
         let message = &page.items[0];
         assert_eq!(message.subject, "");
         assert!(message.has_attachments, "hasAttachment maps");
-        assert_eq!(message.timestamp.to_rfc3339(), "2026-09-02T10:00:00+00:00");
+        assert_eq!(
+            crate::domain::time::format_rfc3339(message.timestamp),
+            "2026-09-02T10:00:00Z"
+        );
         assert_eq!(message.message_id, None);
     }
 
@@ -435,8 +433,8 @@ mod tests {
                 .expect("the page still parses");
         let page = envelopes(dto, MailboxId(String::from("INBOX")), 0, 20);
         assert_eq!(
-            page.items[0].timestamp.to_rfc3339(),
-            "1970-01-01T00:00:00+00:00"
+            crate::domain::time::format_rfc3339(page.items[0].timestamp),
+            "1970-01-01T00:00:00Z"
         );
     }
 
@@ -452,7 +450,10 @@ mod tests {
         assert!(!message.is_read);
         assert!(!message.is_starred);
         assert!(!message.has_attachments);
-        assert_eq!(message.timestamp.to_rfc3339(), "1970-01-01T00:00:00+00:00");
+        assert_eq!(
+            crate::domain::time::format_rfc3339(message.timestamp),
+            "1970-01-01T00:00:00Z"
+        );
     }
 
     #[test]
@@ -691,7 +692,10 @@ mod tests {
         assert!(message.headers.cc.is_empty());
         assert!(message.headers.bcc.is_empty());
         let date = message.headers.date.expect("date parses");
-        assert_eq!(date.to_rfc3339(), "2026-09-02T10:00:00+00:00");
+        assert_eq!(
+            crate::domain::time::format_rfc3339(date),
+            "2026-09-02T10:00:00Z"
+        );
         assert_eq!(
             message.headers.message_id.as_deref(),
             Some("integration-1@tmail.local")
@@ -713,7 +717,7 @@ mod tests {
         assert_eq!(message.headers.cc[0].display(), "Dave");
         let date = message.headers.date.expect("date parses");
         assert_eq!(
-            date.to_rfc3339(),
+            crate::domain::time::format_rfc3339(date),
             "2026-09-03T00:26:02-07:00",
             "the header's own offset is preserved"
         );

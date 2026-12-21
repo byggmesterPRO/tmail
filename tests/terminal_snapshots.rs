@@ -1467,7 +1467,7 @@ fn composer_shows_draft_saved_with_the_time_after_success() {
         tmail::app::action::ComposerEdit::Char('x'),
     ));
     actions.push(Action::Tick {
-        now: Box::new(mock::now() + chrono::Duration::seconds(2)),
+        now: Box::new(mock::now() + time::Duration::seconds(2)),
     });
     // Find the save operation and confirm it.
     let mut pending = None;
@@ -1504,7 +1504,7 @@ fn composer_shows_save_failed_after_a_failure() {
         tmail::app::action::ComposerEdit::Char('x'),
     ));
     actions.push(Action::Tick {
-        now: Box::new(mock::now() + chrono::Duration::seconds(2)),
+        now: Box::new(mock::now() + time::Duration::seconds(2)),
     });
     let mut pending = None;
     for action in actions.iter().cloned() {
@@ -1545,7 +1545,7 @@ fn composer_shows_saving_while_the_save_is_in_flight() {
         tmail::app::action::ComposerEdit::Char('x'),
     ));
     actions.push(Action::Tick {
-        now: Box::new(mock::now() + chrono::Duration::seconds(2)),
+        now: Box::new(mock::now() + time::Duration::seconds(2)),
     });
     for action in actions.iter().cloned() {
         reducer::reduce(&mut state, action);
@@ -3040,7 +3040,7 @@ fn status_message_clears_after_the_configured_timeout() {
     let buffer = buffer_after(
         &mut state,
         &[Action::Tick {
-            now: Box::new(mock::now() + chrono::Duration::seconds(1)),
+            now: Box::new(mock::now() + time::Duration::seconds(1)),
         }],
         152,
         40,
@@ -3054,7 +3054,7 @@ fn status_message_clears_after_the_configured_timeout() {
     let buffer = buffer_after(
         &mut state,
         &[Action::Tick {
-            now: Box::new(mock::now() + chrono::Duration::milliseconds(5250)),
+            now: Box::new(mock::now() + time::Duration::milliseconds(5250)),
         }],
         152,
         40,

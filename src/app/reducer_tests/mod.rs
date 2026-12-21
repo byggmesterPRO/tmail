@@ -241,7 +241,7 @@ fn no_effects(effects: &[Effect]) {
 /// A Tick carrying `mock::now()` plus `offset_seconds` — the reducer's
 /// injected clock for autosave timing.
 fn tick(s: &mut AppState, offset_seconds: i64) -> Vec<Effect> {
-    let now = mock::now() + chrono::Duration::seconds(offset_seconds);
+    let now = mock::now() + time::Duration::seconds(offset_seconds);
     reduce(s, Action::Tick { now: Box::new(now) })
 }
 

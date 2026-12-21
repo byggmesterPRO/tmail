@@ -504,9 +504,11 @@ fn relative_instant(tokens: &[String]) -> Option<(String, usize)> {
 /// (a month, an instant, a relative amount): the caller then keeps the
 /// value as written.
 fn shifted_date(value: &str, days: i64) -> Option<String> {
-    let date = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
-    date.checked_add_signed(chrono::Duration::days(days))
-        .map(|date| date.format("%Y-%m-%d").to_string())
+    let format = time::macros::format_description!("[year]-[month]-[day]");
+    let date = time::Date::parse(value, format).ok()?;
+    date.checked_add(time::Duration::days(days))?
+        .format(format)
+        .ok()
 }
 
 /// The Gmail-style full-text query: the whole input as one quoted value

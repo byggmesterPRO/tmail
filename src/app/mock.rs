@@ -13,30 +13,27 @@ use crate::domain::{
     Address, Mailbox, MailboxId, MailboxRole, Message, MessageHeaders, MessageId, MessageSummary,
     Page,
 };
-use chrono::{DateTime, Duration, FixedOffset, TimeZone};
+use time::{Duration, OffsetDateTime, PrimitiveDateTime, Time};
 
 /// Page size used by the mock fixtures (plan §17 default).
 pub const PAGE_SIZE: usize = 20;
 
 /// The mock "current time" the UI clock shows; message timestamps are
 /// authored relative to it. `2026-09-02 10:47:00 +03:00`.
-pub fn now() -> DateTime<FixedOffset> {
+pub fn now() -> OffsetDateTime {
     crate::domain::time::from_unix(MOCK_NOW_SECS)
         .expect("valid epoch")
-        .with_timezone(&TZ_PLUS_3)
+        .to_offset(TZ_PLUS_3)
 }
 
-fn ts(minutes_ago: i64) -> DateTime<FixedOffset> {
+fn ts(minutes_ago: i64) -> OffsetDateTime {
     now() - Duration::minutes(minutes_ago)
 }
 
-fn days_ago(days: i64, hour: u32, minute: u32) -> DateTime<FixedOffset> {
-    let d = (now() - Duration::days(days)).date_naive();
-    let t = chrono::NaiveTime::from_hms_opt(hour, minute, 0).expect("valid time");
-    TZ_PLUS_3
-        .from_local_datetime(&chrono::NaiveDateTime::new(d, t))
-        .single()
-        .expect("valid local datetime")
+fn days_ago(days: i64, hour: u8, minute: u8) -> OffsetDateTime {
+    let d = (now() - Duration::days(days)).date();
+    let t = Time::from_hms(hour, minute, 0).expect("valid time");
+    PrimitiveDateTime::new(d, t).assume_offset(TZ_PLUS_3)
 }
 
 fn addr(name: &str, email: &str) -> Address {

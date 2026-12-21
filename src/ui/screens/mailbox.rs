@@ -47,7 +47,7 @@ const SUBJECT_MIN_W: usize = 10;
 /// 3 columns short of the edge (the mockup look); the 4-column year of
 /// other-year mail ends 4 short, and the label follows instead of
 /// assuming the old constant (review s843).
-fn date_text_right_inset(state: &AppState, now: chrono::DateTime<chrono::FixedOffset>) -> usize {
+fn date_text_right_inset(state: &AppState, now: time::OffsetDateTime) -> usize {
     let Some(timestamp) = state
         .messages
         .items
@@ -65,7 +65,7 @@ pub fn render(
     state: &AppState,
     mode: LayoutMode,
     theme: &Theme,
-    now: chrono::DateTime<chrono::FixedOffset>,
+    now: time::OffsetDateTime,
     hits: &mut HitMap,
 ) {
     if area.width == 0 || area.height == 0 {
@@ -226,7 +226,7 @@ fn render_head(
     state: &AppState,
     mode: LayoutMode,
     theme: &Theme,
-    now: chrono::DateTime<chrono::FixedOffset>,
+    now: time::OffsetDateTime,
     scrolling: bool,
     hits: &mut HitMap,
 ) {
@@ -344,7 +344,7 @@ fn render_head(
 #[derive(Clone, Copy)]
 struct RowContext<'a> {
     theme: &'a Theme,
-    now: chrono::DateTime<chrono::FixedOffset>,
+    now: time::OffsetDateTime,
     /// The cursor row.
     selected: bool,
     // Space-marked row (ticket p0s3): the bulk highlight fill. The cursor

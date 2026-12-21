@@ -315,7 +315,7 @@ impl ComposerState {
     /// bumps the revision and re-arms the two-second autosave debounce
     /// (plan §14). Called by the reducer after every content edit, with
     /// the injected clock (caret moves skip this entirely).
-    pub fn sync_draft(&mut self, now: Option<chrono::DateTime<chrono::FixedOffset>>) {
+    pub fn sync_draft(&mut self, now: Option<time::OffsetDateTime>) {
         self.draft.body = self.body.lines().join("\n");
         self.draft.note_edit(now);
     }
@@ -325,11 +325,7 @@ impl ComposerState {
     /// was handed imports as a no-op — no revision bump, no save. The
     /// changed case records exactly one edit (step 8: mark dirty once);
     /// `now` is the injected clock for the debounce bookkeeping.
-    pub fn import_body(
-        &mut self,
-        content: &str,
-        now: Option<chrono::DateTime<chrono::FixedOffset>>,
-    ) -> bool {
+    pub fn import_body(&mut self, content: &str, now: Option<time::OffsetDateTime>) -> bool {
         if content == self.draft.body {
             return false;
         }

@@ -10,9 +10,9 @@ pub use crate::view::theme;
 
 pub use theme::Theme;
 
-use chrono::{DateTime, FixedOffset};
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use time::OffsetDateTime;
 
 use crate::app::route::Route;
 use crate::app::state::AppState;
@@ -23,13 +23,13 @@ use crate::ui::layout::LayoutMode;
 /// depend on the wall clock (plan §20).
 pub struct RenderContext {
     /// Current time for the clock and relative dates.
-    pub now: DateTime<FixedOffset>,
+    pub now: OffsetDateTime,
     /// Preformatted clock label (`Wed Sep 2 · 10:47`).
     pub clock: String,
 }
 
 impl RenderContext {
-    pub fn new(now: DateTime<FixedOffset>, clock: String) -> Self {
+    pub fn new(now: OffsetDateTime, clock: String) -> Self {
         Self { now, clock }
     }
 }
@@ -66,7 +66,7 @@ pub fn render(
     }
     let (topbar, body, statusbar) = layout::split_vertical(area);
     // The loader animation reads elapsed wall clock (a
-    // `DateTime::timestamp_millis()`), so the scanner phase does not
+    // `OffsetDateTime::unix_timestamp_nanos()`), so the scanner phase does not
     // lag behind the tick cadence.
     let loader_millis = components::spinner::millis_of(ctx.now);
     components::topbar::render(frame, topbar, state, theme, &ctx.clock, hits);

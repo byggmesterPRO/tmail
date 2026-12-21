@@ -3,7 +3,6 @@
 
 use std::time::Duration;
 
-use chrono::Local;
 use crossterm::event::{
     Event as CrosstermEvent, KeyEvent, KeyEventKind, MouseEvent, MouseEventKind,
 };
@@ -338,7 +337,7 @@ pub fn coalesce(batch: Vec<Event>, hits: &mouse::HitMap, state: &AppState) -> Ve
                 }
                 tick_seen = true;
                 Some(Action::Tick {
-                    now: Box::new(Local::now().fixed_offset()),
+                    now: Box::new(crate::domain::time::now_local()),
                 })
             }
         };

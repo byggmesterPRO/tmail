@@ -11,7 +11,7 @@
 use crate::app::composer::ComposerField;
 use crate::app::operation::{OperationId, OperationResult};
 use crate::app::overlay::{ConfirmButton, ModalButton};
-use chrono::{DateTime, FixedOffset};
+use time::OffsetDateTime;
 
 /// Character-level edit of the search field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,7 +250,7 @@ pub enum Action {
     /// autosave debounce and saved-at stamps (Phase 6). Boxed to keep the
     /// enum small next to the payload-carrying result variant.
     Tick {
-        now: Box<DateTime<FixedOffset>>,
+        now: Box<OffsetDateTime>,
     },
     /// The terminal window gained or lost focus (CSI 1004 focus events,
     /// ticket b28p). New-mail notifications fire only while the window is
